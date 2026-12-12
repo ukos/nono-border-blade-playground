@@ -69,7 +69,7 @@
     background:rgba(16,24,52,.66); color:var(--ink); font-size:15px; cursor:pointer; padding:0; }
   .sbtn:active{ background:rgba(60,80,150,.7); }
   /* transient event toast (not a log: auto-hides) */
-  #toast{ position:absolute; top:calc(10px + env(safe-area-inset-top)); left:50%; transform:translateX(-50%); z-index:6;
+  #toast{ position:absolute; top:calc(68px + env(safe-area-inset-top)); left:50%; transform:translateX(-50%); z-index:6;
     background:rgba(13,18,30,.85); border:1.5px solid rgba(232,176,48,.65); border-radius:10px;
     padding:7px 14px; font-size:13.5px; color:var(--ink); pointer-events:none; opacity:0; transition:opacity .25s;
     max-width:72vw; text-align:center; }
@@ -104,7 +104,7 @@
   </div>
   <div class="col-ui">
     <p class="mission">霧の湊の境界を、<b>誰も殺さず</b>に切り拓け。9つの証を集め、霧底の錨泊地へ。</p>
-    <p class="ver">BORDER BLADE v0.2.5 ／ カートリッジ: 幕末・霧の湊（bakumatsu_port_v01）</p>
+    <p class="ver">BORDER BLADE v0.2.6 ／ カートリッジ: 幕末・霧の湊（bakumatsu_port_v01）</p>
     <div class="menu">
       <button class="btn" id="btnNew" type="button">はじめから</button>
       <button class="btn" id="btnContinue" type="button">つづきから</button>
@@ -236,7 +236,7 @@ const SOCIAL_CORE_SHA256 = "e9aee65262e7777796a901ef1e3f6ea46ea61f5747bef2056bbd
 <script>
 function __bbGame(Core, Habit, Squad){
 "use strict";
-/* ================= BORDER BLADE v0.2.5 ================= */
+/* ================= BORDER BLADE v0.2.6 ================= */
 const { SAVE_KEY, CARTRIDGE, createInitialWorld, stepSocialWorld, renderDiffLine } = Core; // 共通コアは正本をそのまま使用（アダプタで包まない）
 const clamp = Core.clamp;
 const ITEM_NAMES = { pass_iron:"鉄札の通行手形", hook_lantern:"鉤提灯", key_floodgate:"水門の真鍮鍵", boots_salt:"潮踏みの足袋", seal_cipher:"蘭字の割符", sheath_cold:"氷雨の鞘", coil_spring:"発条脚絆", lens_prism:"分光単眼鏡", blade_wave:"波紋の鍔" };
@@ -963,12 +963,43 @@ function render(){
   const fr = row===1 ? Math.floor(areaTime*10)%6 : row===2 ? (player.spin ? 1+(Math.floor(areaTime*9)%3) : (player.vy<0?0:4)) : row===3 ? 3 : Math.floor(areaTime*2)%2;
   if(!(player.invuln>0 && Math.floor(areaTime*12)%2)) drawSprite("ronin", row*6+fr, player.x, player.y, player.face<0, true);
 }
+/* ---------- character scale (v0.2.6, full audit of every sheet) ----------
+   Every sheet was measured pixel by pixel (alpha content box per frame).
+   The figures themselves are drawn at one consistent scale on all sheets
+   (heads match across characters and poses); what varied was (a) the old
+   ad-hoc cell magnification — bosses on 38px cells got x1.5 while everyone
+   else got x1.6, so the three bosses stood at +12.5% / +12.5% / +9.4% —
+   and (b) POSE height: deep-crouch action frames (the Choshu boatmen's
+   low-stance charge above all) render up to 27% shorter than the same
+   character standing, which reads as "the grunt shrank while running".
+   STATURE is each character's measured standing content height (source
+   px). CHAR_SCALE derives from it: displayed standing height is 48.0px
+   for the player, officers and grunts alike, and a uniform 52.8px
+   (+10%) for the three bosses. POSE_BOOST lifts any NPC frame whose
+   content height falls below 92% of that character's stature back up to
+   92% (compensation capped at x1.22), anchored at the feet, so no pose
+   displays as a smaller person. The player is the reference and is never
+   boosted. Drawing only: colliders and movement are untouched, and the
+   cell's bottom edge stays on footY exactly as before, so feet stay
+   grounded (every frame's content bottom sits on the cell's last rows). */
+const STATURE = { ronin:30, kuroda:36, serizawa_k:30, takasugi_j:30, katsura_m:36, saito_r:30, ito_s:30, vane:35, graham:30, enomoto_h:30, grunt_shinsengai:30, grunt_choshu_guild:30, grunt_kurofune_syndicate:30 };
+const BOSS = { kuroda:1, katsura_m:1, vane:1 };
+const CHAR_SCALE = {};
+for(const id in STATURE) CHAR_SCALE[id] = (BOSS[id] ? 52.8 : 48.0) / STATURE[id];
+const POSE_BOOST = {
+  kuroda:{ 4:1.104 }, katsura_m:{ 6:1.104 }, vane:{ 5:1.22 },
+  serizawa_k:{ 5:1.022 }, saito_r:{ 7:1.022 }, ito_s:{ 5:1.062 },
+  enomoto_h:{ 4:1.062, 5:1.022 }, grunt_shinsengai:{ 6:1.022 },
+  grunt_choshu_guild:{ 2:1.20, 3:1.20, 4:1.104, 5:1.22 },
+  grunt_kurofune_syndicate:{ 3:1.104 },
+};
 function drawSprite(id, frame, cx, footY, flip, isPlayer){
   const img = SPR[id]; if(!img || !img.complete || !img.naturalWidth) { ctx.fillStyle="#eee"; ctx.fillRect(cx-7, footY-28, 14, 28); return; }
   const fw = frameOf(id);
   const cols = Math.floor(img.naturalWidth/fw);
   const sx = (frame%cols)*fw, sy = Math.floor(frame/cols)*fw;
-  const scale = id==="ronin" ? 1.6 : (fw===38 ? 1.5 : 1.6);
+  const boost = (!isPlayer && POSE_BOOST[id] && POSE_BOOST[id][frame]) || 1;
+  const scale = (CHAR_SCALE[id] || 1.6) * boost;
   const dw = fw*scale, dh = fw*scale;
   ctx.save(); ctx.translate(Math.round(cx), Math.round(footY));
   if(flip) ctx.scale(-1,1);
