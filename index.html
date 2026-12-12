@@ -98,7 +98,7 @@
   </div>
   <div class="col-ui">
     <p class="mission">霧の湊の境界を、<b>誰も殺さず</b>に切り拓け。9つの証を集め、霧底の錨泊地へ。</p>
-    <p class="ver">BORDER BLADE v0.2.1 ／ カートリッジ: 幕末・霧の湊（bakumatsu_port_v01）</p>
+    <p class="ver">BORDER BLADE v0.2.2 ／ カートリッジ: 幕末・霧の湊（bakumatsu_port_v01）</p>
     <div class="menu">
       <button class="btn" id="btnNew" type="button">はじめから</button>
       <button class="btn" id="btnContinue" type="button">つづきから</button>
@@ -225,7 +225,7 @@ const SOCIAL_CORE_SHA256 = "4dbe7ad726f64726576669ffdece18c69a072b47b5aaef0e451d
 <script>
 function __bbGame(Core, Habit, Squad){
 "use strict";
-/* ================= BORDER BLADE v0.2.1 ================= */
+/* ================= BORDER BLADE v0.2.2 ================= */
 const { SAVE_KEY, CARTRIDGE, createInitialWorld, stepSocialWorld, renderDiffLine } = Core; // 共通コアは正本をそのまま使用（アダプタで包まない）
 const clamp = Core.clamp;
 const ITEM_NAMES = { pass_iron:"鉄札の通行手形", hook_lantern:"鉤提灯", key_floodgate:"水門の真鍮鍵", boots_salt:"潮踏みの足袋", seal_cipher:"蘭字の割符", sheath_cold:"氷雨の鞘", coil_spring:"発条脚絆", lens_prism:"分光単眼鏡", blade_wave:"波紋の鍔" };
@@ -266,7 +266,7 @@ function acquireItem(id, how){
 
 /* ---------- areas (spec 5.1: 14 areas) ---------- */
 const AREAS = {
-  sg_gate:      { name:"詰所前広場", faction:"shinsengai", npc:"serizawa_k", exits:{R:"north_gate", D:"canal_lock"} },
+  sg_gate:      { name:"詰所前広場", faction:"shinsengai", npc:"serizawa_k", exits:{L:"sg_barracks", R:"north_gate", D:"canal_lock"} },
   sg_barracks:  { name:"屯所練兵場", faction:"shinsengai", npc:"saito_r", exits:{L:"sg_gate", R:"sg_keep"}, fireGate:"R" },
   sg_keep:      { name:"奉行所奥蔵", faction:"shinsengai", npc:"kuroda", bossRoom:true, exits:{L:"sg_barracks"} },
   cg_pier:      { name:"廻船問屋街", faction:"choshu_guild", exits:{L:"north_gate", R:"wharf_west", D:"cg_drydock"} },
@@ -761,13 +761,13 @@ function updateHUD(){
   const a = AREAS[P.area]; if(!a || !player) return;
   const fid = areaFaction(a); const f = world.factions[fid];
   $("areaName").textContent = a.name;
-  $("areaOwner").textContent = a.roomId ? `管轄: ${f.name}` : f.name;
+  $("areaOwner").textContent = a.roomId ? `管轄: ${f.name}` : (f ? f.name : "中立");
   $("hpInfo").textContent = `体力 ${"♥".repeat(Math.max(0,P.hp))}${"♡".repeat(Math.max(0,P.maxHp-P.hp))}`;
   $("modeInfo").textContent = P.mode==="mine" ? "峰打ち" : "真剣";
   $("modeInfo").style.color = P.mode==="mine" ? "" : "#e88";
   if(a.roomId){ const r = world.rooms.find(r=>r.id===a.roomId); $("controlBar").style.width = (r.control*100)+"%"; $("controlBar").style.background = f.color; $("controlVal").textContent = r.control.toFixed(2); }
-  else { $("controlBar").style.width = "100%"; $("controlBar").style.background = f.color; $("controlVal").textContent = "本拠"; }
-  $("stanceInfo").textContent = "構え: " + f.stance;
+  else { $("controlBar").style.width = "100%"; $("controlBar").style.background = f ? f.color : "#888"; $("controlVal").textContent = f ? "本拠" : "中立"; }
+  $("stanceInfo").textContent = "構え: " + (f ? f.stance : "―");
   $("itemInfo").textContent = `証 ${P.items.length}/9`;
 }
 /* ---------- pattern textures (canvas-generated; no new image assets) ---------- */
