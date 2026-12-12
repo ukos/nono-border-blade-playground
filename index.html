@@ -98,7 +98,7 @@
   </div>
   <div class="col-ui">
     <p class="mission">霧の湊の境界を、<b>誰も殺さず</b>に切り拓け。9つの証を集め、霧底の錨泊地へ。</p>
-    <p class="ver">BORDER BLADE v0.2.4 ／ カートリッジ: 幕末・霧の湊（bakumatsu_port_v01）</p>
+    <p class="ver">BORDER BLADE v0.2.5 ／ カートリッジ: 幕末・霧の湊（bakumatsu_port_v01）</p>
     <div class="menu">
       <button class="btn" id="btnNew" type="button">はじめから</button>
       <button class="btn" id="btnContinue" type="button">つづきから</button>
@@ -225,7 +225,7 @@ const SOCIAL_CORE_SHA256 = "e9aee65262e7777796a901ef1e3f6ea46ea61f5747bef2056bbd
 <script>
 function __bbGame(Core, Habit, Squad){
 "use strict";
-/* ================= BORDER BLADE v0.2.4 ================= */
+/* ================= BORDER BLADE v0.2.5 ================= */
 const { SAVE_KEY, CARTRIDGE, createInitialWorld, stepSocialWorld, renderDiffLine } = Core; // 共通コアは正本をそのまま使用（アダプタで包まない）
 const clamp = Core.clamp;
 const ITEM_NAMES = { pass_iron:"鉄札の通行手形", hook_lantern:"鉤提灯", key_floodgate:"水門の真鍮鍵", boots_salt:"潮踏みの足袋", seal_cipher:"蘭字の割符", sheath_cold:"氷雨の鞘", coil_spring:"発条脚絆", lens_prism:"分光単眼鏡", blade_wave:"波紋の鍔" };
@@ -448,6 +448,53 @@ function drawNearLayer(src, factor, fadeTopScreen){
 const FRAME = { kuroda:38, katsura_m:38, vane:38 };
 function frameOf(id){ return FRAME[id] || 32; }
 
+/* ---------- enemy / NPC animation ----------
+   Every character sheet is a single row of action poses: the delivered art
+   has NO walk cycle and NO idle-animation frames (standing is one pose per
+   character, plus a second standing variant on most sheets). ANIM maps, per
+   sprite, which delivered frames play which role. enemyFrame() picks the
+   frame from the enemy's live state (moving / attacking / dodging / hurt /
+   fleeing / duelling), and while standing it slowly alternates the standing
+   poses, shows a stance/special pose for one beat every ~16s, and the
+   renderer adds a small breathing bob — so nobody stands frozen upright.
+   Two delivered frames are deliberately NOT assigned: kuroda #7 and
+   saito_r #5 each contain several miniature poses packed into a single
+   cell by the slicer, so they cannot be shown as one frame. */
+const ANIM = {
+  kuroda:      { idle:[0,1], guard:5, stance:6, move:[2], attack:[3,2], heavy:4 },
+  serizawa_k:  { idle:[0,1], guard:3, special:2, move:[5,6], attack:[4], hurt:7, retreat:[7] },
+  takasugi_j:  { idle:[0,1], guard:1, move:[2,3,4], attack:[6,7], special:8 },
+  katsura_m:   { idle:[0,1,3], guard:7, special:2, move:[6], attack:[4,5], retreat:[6] },
+  saito_r:     { idle:[0], guard:6, stance:7, move:[2,3,4], attack:[3] },
+  ito_s:       { idle:[0,1], guard:7, special:2, move:[6], attack:[8], dodge:[4,5] },
+  vane:        { idle:[0,1], guard:3, special:2, move:[4], attack:[4,5], retreat:[6,7] },
+  graham:      { idle:[0,1], guard:7, special:2, move:[8], attack:[4,5,6] },
+  enomoto_h:   { idle:[0,6], guard:1, move:[2], attack:[5,4], retreat:[7] },
+  grunt_shinsengai:        { idle:[0,1], special:2, move:[2,3,4], attack:[5,6], retreat:[7,8] },
+  grunt_choshu_guild:      { idle:[0,1], move:[2,3], attack:[4,5], retreat:[6,7] },
+  grunt_kurofune_syndicate:{ idle:[0,1], move:[2,5], attack:[3,4], retreat:[6,7] },
+};
+function cycAnim(seq, t, ph, fps){ return seq[Math.floor(t*fps + ph) % seq.length]; }
+function enemyFrame(e){
+  const A = ANIM[e.sprite] || { idle:[0,1] };
+  const t = areaTime;
+  if(timeNow - e.hurtT < 0.30 && A.hurt != null) return A.hurt;
+  if(timeNow - e.atkT < 0.32 && A.attack){
+    if(A.heavy != null && e.atkN % 3 === 0) return A.heavy; // every 3rd landed hit is the signature heavy move
+    return A.attack[Math.min(A.attack.length-1, Math.floor((timeNow - e.atkT)/0.13))];
+  }
+  if(timeNow - e.dodgeT < 0.25){ const seq = A.dodge || A.move; if(seq) return seq[0]; }
+  if(e.state==="REPORT" || e.state==="FLEE_HIDE"){ const seq = A.retreat || A.move || A.idle; return cycAnim(seq, t, e.phase, 8); }
+  if(e.moving){ const seq = A.move || A.idle; return cycAnim(seq, t, e.phase, 8); }
+  if(e.npc && e.hostile && player && Math.abs(e.x-player.x) < 120 && A.guard != null) return A.guard;
+  if(e.state==="WAVER" && A.guard != null) return A.guard;
+  // standing: slow alternation of the standing poses; one beat in nine
+  // (~every 16s) shows a stance/guard/special pose instead.
+  const beat = Math.floor(t/1.8 + e.phase);
+  if(beat % 9 === 8){ const sp = A.stance != null ? A.stance : (A.guard != null ? A.guard : A.special); if(sp != null) return sp; }
+  return A.idle[beat % A.idle.length];
+}
+
 /* ---------- game state ---------- */
 const cv = document.getElementById("cv"), ctx = cv.getContext("2d");
 ctx.imageSmoothingEnabled = false;
@@ -545,7 +592,8 @@ function enterArea(areaId, fromDir){
 function mkEnemy(sprite, factionId, x, rank){
   return { id: sprite+"_"+Math.floor(Math.random()*1e6), sprite, factionId, rank, x, y:GROUND, hp: rank==="boss"?6:rank==="lieutenant"?4:2,
     morale: 0.75 + Math.random()*0.15, state:"SURROUND", canReachExit:true, knockedOut:false, npc:false, hostile:true,
-    targetX:x, witnessedMerciless:false, atkCd:0, preempt:0, vuln:0, hitFlash:0, face:-1 };
+    targetX:x, witnessedMerciless:false, atkCd:0, preempt:0, vuln:0, hitFlash:0, face:-1,
+    atkT:-9, hurtT:-9, dodgeT:-9, atkN:0, moving:false, phase:Math.random()*6.283 };
 }
 
 /* ---------- combat helpers ---------- */
@@ -709,7 +757,7 @@ function collide(){
 }
 function hitEnemy(e, dmg){
   if(e.npc && !e.hostile) return;
-  e.hp -= dmg; e.hitFlash = 0.12; play("hit");
+  e.hp -= dmg; e.hitFlash = 0.12; e.hurtT = timeNow; play("hit");
   if(e.hp<=0 && !e.knockedOut) onEnemyDown(e);
   else if(!e.npc){ e.morale = clamp(e.morale-0.14,0,1); }
 }
@@ -734,16 +782,17 @@ function stepEnemies(){
     // movement toward targetX
     const speed = e.state==="REPORT" ? 95 : e.state==="WAVER" ? 40 : 58;
     const dx = e.targetX - e.x;
-    if(Math.abs(dx)>4){ e.x += Math.sign(dx)*Math.min(Math.abs(dx), speed*DT); e.face = Math.sign(dx); }
+    e.moving = Math.abs(dx)>4;
+    if(e.moving){ e.x += Math.sign(dx)*Math.min(Math.abs(dx), speed*DT); e.face = Math.sign(dx); }
     // contact attack with EMA preempt budget (spec 5.6.2 #4)
     e.atkCd -= DT;
     const dist = Math.abs(e.x-player.x);
     if(dist<30 && Math.abs(e.y-player.y)<34 && e.atkCd<=0 && player.invuln<=0){
       const cap = e.rank==="boss"?0.72:e.rank==="lieutenant"?0.50:0.25;
       const pre = tracker.readAdaptation("dash_rate", cap);
-      if(Math.abs(player.vx)>200 && pre>0.05 && e.preempt<2){ e.preempt++; e.x -= player.face*26; e.atkCd = 0.5; setLog("読まれた！ 敵が先読みで間合いを外した。"); continue; }
+      if(Math.abs(player.vx)>200 && pre>0.05 && e.preempt<2){ e.preempt++; e.x -= player.face*26; e.atkCd = 0.5; e.dodgeT = timeNow; setLog("読まれた！ 敵が先読みで間合いを外した。"); continue; }
       if(e.preempt>=2){ tracker.readAdaptation("dash_rate", cap, true); e.vuln = 0.5; e.preempt = 0; e.atkCd = 0.6; continue; }
-      P.hp -= 1; player.invuln = 0.8; e.atkCd = 0.9; play("hitWood");
+      P.hp -= 1; player.invuln = 0.8; e.atkCd = 0.9; e.atkT = timeNow; e.atkN++; play("hitWood");
       tracker.observe("retreat_bias", (keys.has("ArrowLeft")||keys.has("KeyA")) === (player.face>0) ? 0.8 : 0.2);
       if(P.hp<=0){ P.hp = P.maxHp; tracker.carryOverForRematch(); enterArea(P.area); setLog("峰打ちで仕切り直しになった（誰も死なない）。"); }
       savePlayer();
@@ -820,6 +869,28 @@ function updateHUD(){
   else { $("controlBar").style.width = "100%"; $("controlBar").style.background = f ? f.color : "#888"; $("controlVal").textContent = f ? "本拠" : "中立"; }
   $("stanceInfo").textContent = "構え: " + (f ? f.stance : "―");
   $("itemInfo").textContent = `証 ${P.items.length}/9`;
+  updateTouchButtons();
+}
+/* Touch buttons sit in fixed slots (absolute position per button), so
+   hiding one never moves the others. A button is shown only while its
+   action can actually do something:
+   - 助太刀 (assist): border (roomId) areas only, once per visit-day.
+   - 調べる (act): only while an NPC that can be talked to is within reach.
+   Always shown, because they are usable at any time: 抜刀 (slash),
+   跳躍 (jump), 疾風 (dash — a base ability; the coil_spring item unlocks
+   the double jump / stronger wall jump, not the dash itself), and
+   峰/真 (mode toggle, which also reports the current mode). */
+function updateTouchButtons(){
+  const a = AREAS[P.area]; if(!a || !player) return;
+  const canAssist = !!a.roomId && !P.assistUsed[P.area+"@"+world.tick];
+  $("btnAssist").style.display = canAssist ? "" : "none";
+  const canAct = enemies.some(e=>{
+    if(!e.npc || e.knockedOut || Math.abs(e.x-player.x) >= 52) return false;
+    if(!e.hostile) return true;
+    const actor = world.actors[e.sprite];
+    return !!(actor && actor.giftedItem && !hasItem(actor.itemId));
+  });
+  $("btnAct").style.display = canAct ? "" : "none";
 }
 /* ---------- pattern textures (canvas-generated; no new image assets) ---------- */
 let TEX = null;
@@ -893,8 +964,10 @@ function render(){
   // enemies & NPCs
   for(const e of enemies){
     if(e.knockedOut){ ctx.save(); ctx.globalAlpha = 0.75; drawSprite(e.sprite, 0, e.x, e.y, false); ctx.restore(); continue; }
-    const bob = e.hostile ? Math.sin(areaTime*4+e.x)*1 : 0;
-    drawSprite(e.sprite, e.hostile?1:0, e.x, e.y+bob, e.face<0);
+    // breathing (slow, ~1px) for everyone, friend or foe; a livelier
+    // bounce while moving, so translation reads as steps, not gliding.
+    const bob = e.moving ? Math.abs(Math.sin(areaTime*9 + e.phase*3))*2 : Math.sin(areaTime*1.7 + e.phase*3)*1.2;
+    drawSprite(e.sprite, enemyFrame(e), e.x, e.y+bob, e.face<0);
     if(e.hitFlash>0){ ctx.fillStyle="rgba(255,80,60,.35)"; ctx.fillRect(e.x-16, e.y-34, 32, 34); }
     if(e.npc){ ctx.fillStyle="#ece6d6"; ctx.font="10px sans-serif"; ctx.textAlign="center"; ctx.fillText(world.actors[e.sprite].name, e.x, e.y-40); ctx.textAlign="left"; }
     else if(e.state==="WAVER"||e.state==="FLEE_HIDE"||e.state==="REPORT"){ ctx.fillStyle="#ffd98a"; ctx.font="10px sans-serif"; ctx.fillText(e.state==="REPORT"?"通報！":e.state==="FLEE_HIDE"?"退避":"動揺", e.x-12, e.y-40); }
