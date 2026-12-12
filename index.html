@@ -59,6 +59,12 @@
   .bar > div{ height:100%; transition:width .3s; }
   /* small overlay buttons (top-right) */
   #sysBtns{ position:absolute; top:calc(8px + env(safe-area-inset-top)); right:calc(10px + env(safe-area-inset-right)); z-index:7; display:flex; gap:8px; }
+  /* picture-map overlay: an old harbour chart over the paused game */
+  #mapScreen{ position:fixed; inset:0; z-index:30; background:#070503; display:flex; align-items:center; justify-content:center; }
+  #mapScreen[hidden]{ display:none; }
+  #mapCv{ width:min(1180px,97.5vw); height:auto; aspect-ratio:16/9; display:block; }
+  #btnMapClose{ position:fixed; top:calc(10px + env(safe-area-inset-top)); right:calc(12px + env(safe-area-inset-right)); z-index:31;
+    background:rgba(43,32,18,.88); color:#e8d9b0; border-color:rgba(232,217,176,.55); }
   .sbtn{ width:40px; height:40px; border-radius:50%; border:1.5px solid rgba(201,169,78,.8);
     background:rgba(16,24,52,.66); color:var(--ink); font-size:15px; cursor:pointer; padding:0; }
   .sbtn:active{ background:rgba(60,80,150,.7); }
@@ -124,6 +130,7 @@
   <div id="toast"></div>
   <div id="sysBtns">
     <button class="sbtn" id="btnSfx" type="button" aria-label="効果音 ON/OFF">♪</button>
+    <button class="sbtn" id="btnMap" type="button" aria-label="地図">図</button>
     <button class="sbtn" id="btnTitle" type="button" aria-label="タイトルへ戻る">⌂</button>
   </div>
   <div id="touch">
@@ -135,6 +142,10 @@
     <button class="tbtn" id="btnAct" type="button">調べる</button>
     <button class="tbtn" id="btnAssist" type="button">助太刀</button>
   </div>
+</div>
+<div id="mapScreen" hidden>
+  <canvas id="mapCv" width="960" height="540"></canvas>
+  <button class="sbtn" id="btnMapClose" type="button" aria-label="地図を閉じる">×</button>
 </div>
 
 <script>
@@ -253,7 +264,7 @@ function loadWorld(){
 function saveWorld(){ try{ localStorage.setItem(SAVE_KEY, JSON.stringify(world)); }catch(e){} }
 let world = loadWorld();
 let P = null;
-function newPlayer(){ return { area:"sg_gate", items:[], hp:6, maxHp:6, mode:"mine", clearedDeep:false, assistUsed:{}, sparedAreas:{} }; }
+function newPlayer(){ return { area:"sg_gate", items:[], hp:6, maxHp:6, mode:"mine", clearedDeep:false, assistUsed:{}, sparedAreas:{}, visited:[] }; }
 function loadPlayer(){ try{ const raw = localStorage.getItem(PLAYER_KEY); if(raw){ const p = JSON.parse(raw); if(p && p.area) return Object.assign(newPlayer(), p); } }catch(e){} return null; }
 function savePlayer(){ try{ localStorage.setItem(PLAYER_KEY, JSON.stringify(P)); }catch(e){} }
 function hasItem(id){ return P.items.includes(id); }
@@ -406,45 +417,6 @@ function drawLayer(src, factor){
   off = Math.max(-extra, Math.min(0, off));
   ctx.drawImage(src, off, (VH - dh) / 2, dw, dh);
 }
-/* Near (foreground) layer: same parallax geometry as drawLayer, but drawn
- * through an offscreen copy whose ground band is faded to transparent, so
- * foreground elements never cover the characters' feet (contact line is
- * GROUND). The fade reaches fully transparent 4px below the contact line;
- * everything above the fade start keeps full opacity, so the foreground
- * parallax framing is preserved. The fade start is per area: most near
- * layers have only a shallow ground strip (fade from GROUND-30), but a few
- * (kf_foundry's raised platform, deep_anchorage's rocks) rise higher, so
- * their fade starts at (measured top of the solid ground band) - 26px. */
-const NEAR_FADE_TOP = { sg_gate:297, sg_barracks:295, sg_keep:300, cg_pier:295, cg_drydock:297, cg_vault:300, kf_customs:287, kf_foundry:259, kf_lighthouse:288, deep_anchorage:280 };
-const nearFadeCache = new WeakMap();
-function drawNearLayer(src, factor, fadeTopScreen){
-  if(!src) return;
-  const iw = src.naturalWidth || src.width, ih = src.naturalHeight || src.height;
-  if(!iw || !ih || (src.complete === false)) return;
-  let dw = VH * iw / ih, dh = VH;
-  if(dw < VW + 80){ dw = VW + 80; dh = dw * ih / iw; }
-  const extra = dw - VW;
-  const t = player ? player.x / VW : 0.5;
-  let off = -extra * (0.5 + (t - 0.5) * factor);
-  off = Math.max(-extra, Math.min(0, off));
-  const yOff = (VH - dh) / 2;
-  if(typeof document.createElement !== "function"){ ctx.drawImage(src, off, yOff, dw, dh); return; }
-  const cw = Math.max(2, Math.round(dw)), ch = Math.max(2, Math.round(dh));
-  let ent = nearFadeCache.get(src);
-  if(!ent || ent.c.width !== cw || ent.c.height !== ch || ent.fadeTopScreen !== fadeTopScreen){
-    const c = document.createElement("canvas"); c.width = cw; c.height = ch;
-    const g = c.getContext("2d");
-    g.drawImage(src, 0, 0, cw, ch);
-    const fadeTop = (fadeTopScreen - yOff) * (ch / dh), fadeBot = (GROUND + 4 - yOff) * (ch / dh);
-    const grad = g.createLinearGradient(0, fadeTop, 0, fadeBot);
-    grad.addColorStop(0, "rgba(0,0,0,0)"); grad.addColorStop(1, "rgba(0,0,0,1)");
-    g.globalCompositeOperation = "destination-out";
-    g.fillStyle = grad; g.fillRect(0, Math.max(0, fadeTop), cw, fadeBot - fadeTop);
-    ent = { c, fadeTopScreen };
-    nearFadeCache.set(src, ent);
-  }
-  ctx.drawImage(ent.c, off, yOff, dw, dh);
-}
 const FRAME = { kuroda:38, katsura_m:38, vane:38 };
 function frameOf(id){ return FRAME[id] || 32; }
 
@@ -558,7 +530,9 @@ function emitCore(ev){
 /* ---------- area setup ---------- */
 let curPlats = [];
 function enterArea(areaId, fromDir){
-  P.area = areaId; savePlayer();
+  P.area = areaId;
+  (P.visited ||= []); if(!P.visited.includes(areaId)) P.visited.push(areaId);
+  savePlayer();
   const a = AREAS[areaId];
   curPlats = platformsFor(areaId);
   resetPlayer(fromDir==="R" ? 590 : fromDir==="L" ? 50 : 320);
@@ -630,7 +604,7 @@ function checkAreaResolved(){
 }
 
 /* ---------- input: keyboard + left stick / right buttons (KINESIA scheme) ---------- */
-addEventListener("keydown", e=>{ if(["ArrowLeft","ArrowRight","ArrowUp","ArrowDown","Space"].includes(e.code)) e.preventDefault(); keys.add(e.code); if(e.code==="KeyT"){ P.mode = P.mode==="mine"?"shin":"mine"; savePlayer(); setLog(P.mode==="mine"?"峰打ちに切り替えた（殺さない）。":"真剣に切り替えた（通報されれば報復を招く）。"); } if(e.code==="KeyE") doInteract(); });
+addEventListener("keydown", e=>{ if(["ArrowLeft","ArrowRight","ArrowUp","ArrowDown","Space"].includes(e.code)) e.preventDefault(); keys.add(e.code); if(e.code==="KeyT"){ P.mode = P.mode==="mine"?"shin":"mine"; savePlayer(); setLog(P.mode==="mine"?"峰打ちに切り替えた（殺さない）。":"真剣に切り替えた（通報されれば報復を招く）。"); } if(e.code==="KeyE") doInteract(); if(e.code==="KeyM" && !$("gameScreen").hidden){ mapOpen ? closeMap() : openMap(); } });
 addEventListener("keyup", e=>keys.delete(e.code));
 let wantJump=false, wantDash=false, wantSlash=false, wantUp=false;
 /* virtual stick (left): horizontal = move, down = crouch/door, up flick = jump / up-door */
@@ -942,6 +916,13 @@ function render(){
   const prov = provLayersFor(P.area);
   drawLayer((L.far && L.far.complete && L.far.naturalWidth) ? L.far : (prov && prov.far), 0.2);
   drawLayer((L.mid && L.mid.complete && L.mid.naturalWidth) ? L.mid : (prov && prov.mid), 0.5);
+  // near layer: drawn BEHIND the platforms and the actors (v0.2.5). Its
+  // parallax factor stays 1.3, so it still slides faster than the scene,
+  // but as a backdrop layer — foreground props (anchors, timbers, piles)
+  // can never cover a character again. (v0.2.4 drew it in front with only
+  // the ground band faded, which saved the feet but not the body; the
+  // layer order itself was the defect, so the order is what changed.)
+  drawLayer((L.near && L.near.complete && L.near.naturalWidth) ? L.near : (prov && prov.near), 1.3);
   // platforms: stone texture for the ground slab, wood texture for ledges (no flat fills)
   const tex = buildTextures();
   for(const p of curPlats){
@@ -981,9 +962,6 @@ function render(){
   // (wall jump / double jump). A plain jump must never show the tumble frames.
   const fr = row===1 ? Math.floor(areaTime*10)%6 : row===2 ? (player.spin ? 1+(Math.floor(areaTime*9)%3) : (player.vy<0?0:4)) : row===3 ? 3 : Math.floor(areaTime*2)%2;
   if(!(player.invuln>0 && Math.floor(areaTime*12)%2)) drawSprite("ronin", row*6+fr, player.x, player.y, player.face<0, true);
-  // near layer: foreground parallax (scroll factor 1.3, in front of the actors,
-  // ground band faded out so the actors' feet stay visible)
-  drawNearLayer((L.near && L.near.complete && L.near.naturalWidth) ? L.near : (prov && prov.near), 1.3, NEAR_FADE_TOP[P.area] ?? (GROUND - 30));
 }
 function drawSprite(id, frame, cx, footY, flip, isPlayer){
   const img = SPR[id]; if(!img || !img.complete || !img.naturalWidth) { ctx.fillStyle="#eee"; ctx.fillRect(cx-7, footY-28, 14, 28); return; }
@@ -998,10 +976,207 @@ function drawSprite(id, frame, cx, footY, flip, isPlayer){
   ctx.restore();
 }
 
+/* ---------- picture map: an old harbour chart of the misty port ----------
+   Opened with the 図 button or the M key; the game pauses underneath.
+   Positions are a hand-laid geography of the port (the north watch in the
+   north, the lighthouse out on the sea cape, the anchorage deep in the
+   misty bay), drawn as an aged chart — parchment, ink pictograms, dotted
+   routes — never as boxes and lines. The routes themselves are generated
+   from AREAS' exits, so the chart cannot disagree with the game's real
+   connections. Unvisited areas stay hidden under fog; the current area
+   carries a small pulsing light. Ownership shows only as a small crest
+   diamond in the faction colour beside the place name. */
+const MAP_POS = {
+  sg_keep:[105,60], sg_barracks:[74,150], sg_gate:[198,128], north_gate:[348,50],
+  canal_lock:[332,182], cg_pier:[252,254], cg_drydock:[150,284], cg_vault:[56,238],
+  wharf_west:[398,252], kf_customs:[458,172], concession:[524,102], kf_foundry:[502,248],
+  kf_lighthouse:[594,296], deep_anchorage:[332,326],
+};
+const MAP_ICON = { sg_gate:"gate", sg_barracks:"banner", sg_keep:"keep", north_gate:"tower",
+  canal_lock:"sluice", cg_pier:"ship", cg_drydock:"dock", cg_vault:"kura",
+  wharf_west:"pier", kf_customs:"customs", concession:"bridge", kf_foundry:"chimney",
+  kf_lighthouse:"lighthouse", deep_anchorage:"anchor" };
+let mapOpen = false, mapRaf = 0;
+const mapCv = $("mapCv"), mctx = mapCv.getContext("2d");
+function mapRand(seed){ let s = seed >>> 0; return ()=>{ s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; }
+function drawMapIcon(g, kind, x, y){
+  g.save(); g.translate(x, y);
+  g.fillStyle = "rgba(43,32,19,.88)"; g.strokeStyle = "rgba(43,32,19,.88)";
+  const R = (a,b,w,h)=>g.fillRect(a,b,w,h), T = (a,b,c,d,e,f)=>{ g.beginPath(); g.moveTo(a,b); g.lineTo(c,d); g.lineTo(e,f); g.closePath(); g.fill(); };
+  if(kind==="gate"){ R(-10,-14,4,14); R(6,-14,4,14); R(-13,-18,26,3.5); R(-11,-13.5,22,3); }
+  else if(kind==="banner"){ R(-1,-20,2,20); R(1,-20,9,12); g.beginPath(); g.arc(0,-21.5,1.8,0,7); g.fill(); }
+  else if(kind==="keep"){ R(-9,-10,18,10); T(-12,-10,12,-10,7,-16); T(12,-10,-12,-10,-7,-16); T(-9,-16,9,-16,4.5,-21); T(9,-16,-9,-16,-4.5,-21); R(-1,-23.5,2,2.5); }
+  else if(kind==="tower"){ R(-5,-16,10,16); T(-8,-16,8,-16,0,-23); g.fillStyle="rgba(205,182,138,.9)"; R(-1.5,-11,3,4); }
+  else if(kind==="sluice"){ R(-11,-15,3.5,15); R(7.5,-15,3.5,15); R(-13,-17,26,3); g.lineWidth=1.4; g.beginPath(); g.arc(-6,3,3.4,Math.PI,0); g.arc(1,3,3.4,Math.PI,0); g.arc(8,3,3.4,Math.PI,0); g.stroke(); }
+  else if(kind==="ship"){ T(-13,-2,13,-2,8,3); T(13,-2,-13,-2,-8,3); R(-0.75,-17,1.5,15); T(1.5,-17,1.5,-4,11,-4); T(-1.5,-14,-1.5,-5,-8,-5); T(0.75,-19.5,0.75,-16.5,4.5,-18); }
+  else if(kind==="dock"){ R(-11,-16,3,16); R(8,-16,3,16); R(-13,-18,26,3); R(-0.5,-15,1,6); g.beginPath(); g.arc(0,-7.5,1.8,0.4,4.2); g.lineWidth=1.4; g.stroke(); R(-7,-2,14,2); }
+  else if(kind==="kura"){ R(-10,-11,20,11); T(-13,-11,13,-11,8,-18); T(13,-11,-13,-11,-8,-18); g.fillStyle="rgba(205,182,138,.9)"; R(-2.5,-8,5,5); }
+  else if(kind==="customs"){ R(-10,-13,20,13); T(-12,-13,12,-13,0,-20); R(5,-19,3.5,6); g.fillStyle="rgba(205,182,138,.9)"; R(-2.5,-6,5,6); }
+  else if(kind==="bridge"){ g.lineWidth=3; g.beginPath(); g.arc(0,-1,11,Math.PI,0); g.stroke(); R(-14,-9,28,2.5); R(-14,-4,4,5); R(10,-4,4,5); }
+  else if(kind==="chimney"){ R(-12,-10,16,10); T(-12,-10,4,-10,-4,-15); R(5,-21,4.5,21); g.globalAlpha=.45; g.lineWidth=1.3; g.beginPath(); g.arc(12,-24,2.6,0,7); g.stroke(); g.beginPath(); g.arc(16.5,-29,3.6,0,7); g.stroke(); g.globalAlpha=1; }
+  else if(kind==="lighthouse"){ T(-5,-16,5,-16,3,1); T(5,-16,-5,-16,-3,1); R(-4,-20,8,4.5); T(-5.5,-20,5.5,-20,0,-24); g.fillStyle="rgba(255,205,100,.4)"; T(-4,-18,-22,-21,-22,-13); T(4,-18,22,-21,22,-13); g.fillStyle="rgba(43,32,19,.88)"; T(-9,2,-2,2,-6,-3); T(9,2,2,2,6,-3); }
+  else if(kind==="anchor"){ g.lineWidth=1.8; g.beginPath(); g.arc(0,-19,2.6,0,7); g.stroke(); R(-0.9,-17,1.8,14); R(-6,-13,12,1.8); T(-1,-3,-9,-7,-8,-0.5); T(1,-3,9,-7,8,-0.5); }
+  else { /* pier */ R(-14,-6,28,2.5); R(-11,-6,2.5,7); R(-1,-6,2.5,7); R(9,-6,2.5,7); T(0,4,14,4,10,7.5); T(14,4,0,4,4,7.5); g.fillStyle="#e8a33d"; g.beginPath(); g.arc(-12,-9.5,1.8,0,7); g.fill(); }
+  g.restore();
+}
+function drawMap(t){
+  const g = mctx, W = 640, H = 360;
+  g.setTransform(mapCv.width / W, 0, 0, mapCv.width / W, 0, 0);
+  const visited = new Set(P.visited || []);
+  // aged parchment
+  const base = g.createLinearGradient(0, 0, 0, H);
+  base.addColorStop(0, "#7d6543"); base.addColorStop(0.5, "#8a6f4a"); base.addColorStop(1, "#6d5638");
+  g.fillStyle = base; g.fillRect(0, 0, W, H);
+  const warm = g.createRadialGradient(300, 165, 40, 300, 165, 330);
+  warm.addColorStop(0, "rgba(238,214,160,.34)"); warm.addColorStop(1, "rgba(238,214,160,0)");
+  g.fillStyle = warm; g.fillRect(0, 0, W, H);
+  // paper grain (fixed seed: the chart does not shimmer)
+  const rnd = mapRand(20261212);
+  g.fillStyle = "rgba(52,38,20,.16)";
+  for(let i = 0; i < 420; i++) g.fillRect(rnd() * W, rnd() * H, 1.3, 1.3);
+  g.fillStyle = "rgba(240,222,180,.10)";
+  for(let i = 0; i < 260; i++) g.fillRect(rnd() * W, rnd() * H, 1.2, 1.2);
+  // the bay (south-east) and the canal running down to it
+  g.fillStyle = "rgba(43,66,74,.78)";
+  g.beginPath();
+  g.moveTo(398, 360); g.lineTo(398, 300);
+  g.bezierCurveTo(430, 282, 452, 292, 486, 272);
+  g.bezierCurveTo(528, 248, 548, 252, 580, 226);
+  g.bezierCurveTo(606, 205, 622, 208, 640, 196);
+  g.lineTo(640, 360); g.closePath(); g.fill();
+  g.strokeStyle = "rgba(46,32,20,.55)"; g.lineWidth = 1.4;
+  g.beginPath();
+  g.moveTo(398, 300);
+  g.bezierCurveTo(430, 282, 452, 292, 486, 272);
+  g.bezierCurveTo(528, 248, 548, 252, 580, 226);
+  g.bezierCurveTo(606, 205, 622, 208, 640, 196);
+  g.stroke();
+  g.strokeStyle = "rgba(43,66,74,.42)"; g.lineWidth = 5; g.lineCap = "round";
+  g.beginPath(); g.moveTo(336, 58); g.bezierCurveTo(330, 120, 334, 240, 334, 322); g.stroke();
+  g.lineCap = "butt";
+  // wave marks on the water
+  g.strokeStyle = "rgba(226,232,228,.30)"; g.lineWidth = 1.2;
+  const wr = mapRand(777);
+  for(let i = 0; i < 26; i++){
+    const wx = 420 + wr() * 205, wy = 300 + wr() * 48 - (wx - 420) * 0.28;
+    if(wy < 232) continue;
+    g.beginPath(); g.arc(wx - 4, wy, 3.6, Math.PI * 1.15, Math.PI * 1.85); g.stroke();
+    g.beginPath(); g.arc(wx + 3, wy, 3.6, Math.PI * 1.15, Math.PI * 1.85); g.stroke();
+  }
+  // a small land spit for the lighthouse cape
+  g.fillStyle = "#7d6543";
+  g.beginPath(); g.ellipse(588, 292, 30, 13, -0.5, 0, 7); g.fill();
+  g.strokeStyle = "rgba(46,32,20,.5)"; g.lineWidth = 1.2;
+  g.beginPath(); g.ellipse(588, 292, 30, 13, -0.5, Math.PI * 0.9, Math.PI * 1.9); g.stroke();
+  // routes: dotted paths generated from the exits graph (both ends visited)
+  const drawn = new Set();
+  g.strokeStyle = "rgba(52,36,20,.78)"; g.lineWidth = 2.1; g.lineCap = "round";
+  for(const [id, a] of Object.entries(AREAS)){
+    if(!visited.has(id)) continue;
+    for(const nb of Object.values(a.exits)){
+      if(!visited.has(nb)) continue;
+      const key = [id, nb].sort().join("|");
+      if(drawn.has(key)) continue; drawn.add(key);
+      const [x1, y1] = MAP_POS[id], [x2, y2] = MAP_POS[nb];
+      const mx = (x1 + x2) / 2, my = (y1 + y2) / 2, dx = x2 - x1, dy = y2 - y1;
+      const d = Math.hypot(dx, dy) || 1, bow = ((id.charCodeAt(0) + nb.charCodeAt(0)) % 2 ? 1 : -1) * d * 0.13;
+      g.setLineDash([0.1, 5.5]);
+      g.beginPath(); g.moveTo(x1, y1);
+      g.quadraticCurveTo(mx - dy / d * bow, my + dx / d * bow, x2, y2); g.stroke();
+    }
+  }
+  g.setLineDash([]);
+  // a dashed sea lane fading into the bay mist (decoration of the chart)
+  g.strokeStyle = "rgba(226,232,228,.35)"; g.setLineDash([0.1, 6]);
+  g.beginPath(); g.moveTo(606, 306); g.quadraticCurveTo(520, 344, 428, 330); g.stroke();
+  g.setLineDash([]); g.lineCap = "butt";
+  // landmarks and place names for visited areas
+  g.textAlign = "center";
+  g.shadowColor = "rgba(238,220,175,.85)"; g.shadowBlur = 4;
+  for(const id of visited){
+    const a = AREAS[id]; if(!a || !MAP_POS[id]) continue;
+    const [x, y] = MAP_POS[id];
+    drawMapIcon(g, MAP_ICON[id], x, y);
+    const fid = a.roomId ? areaFaction(a) : a.factionId;
+    const name = a.name;
+    g.font = "12px 'Hiragino Mincho ProN','YuMincho','Yu Mincho',serif";
+    const tw = g.measureText(name).width;
+    if(fid && world.factions[fid]){
+      g.save(); g.translate(x - tw / 2 - 8, y + 12); g.rotate(Math.PI / 4);
+      g.fillStyle = world.factions[fid].color; g.fillRect(-2.6, -2.6, 5.2, 5.2); g.restore();
+    }
+    g.fillStyle = "rgba(44,32,19,.92)";
+    g.fillText(name, x, y + 16);
+  }
+  g.shadowBlur = 0;
+  // fog: unvisited areas drown in mist, and the bay keeps its own weather
+  const fogAt = (x, y, r, alpha)=>{
+    // soft cosine-like falloff: neighbouring banks merge into one sea of
+    // mist instead of sitting as separate cotton balls.
+    const fg = g.createRadialGradient(x, y, r * 0.1, x, y, r);
+    fg.addColorStop(0, `rgba(219,216,206,${alpha})`); fg.addColorStop(0.35, `rgba(219,216,206,${alpha * 0.93})`);
+    fg.addColorStop(0.65, `rgba(219,216,206,${alpha * 0.62})`); fg.addColorStop(0.85, `rgba(219,216,206,${alpha * 0.28})`);
+    fg.addColorStop(1, "rgba(219,216,206,0)");
+    g.fillStyle = fg; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
+  };
+  let fi = 0;
+  for(const id of Object.keys(AREAS)){
+    if(visited.has(id)) continue;
+    const [x, y] = MAP_POS[id], drift = Math.sin(t * 0.14 + fi * 1.7) * 5;
+    fogAt(x + drift, y, 82, 0.97); fogAt(x - 30 + drift, y + 10, 56, 0.9); fogAt(x + 32 - drift, y - 8, 60, 0.9);
+    fi++;
+  }
+  fogAt(540 + Math.sin(t * 0.11) * 8, 352, 115, 0.38);
+  fogAt(648, 130, 120, 0.36);
+  // vignette
+  const vg = g.createRadialGradient(320, 180, 190, 320, 180, 440);
+  vg.addColorStop(0, "rgba(14,9,4,0)"); vg.addColorStop(1, "rgba(14,9,4,.62)");
+  g.fillStyle = vg; g.fillRect(0, 0, W, H);
+  // chart title and compass
+  g.textAlign = "left"; g.fillStyle = "rgba(44,32,19,.85)";
+  g.font = "21px 'Hiragino Mincho ProN','YuMincho','Yu Mincho',serif";
+  g.fillText("霧の湊", 26, 42);
+  g.font = "10px 'Hiragino Mincho ProN','YuMincho',serif"; g.fillStyle = "rgba(44,32,19,.55)";
+  g.fillText("古図", 29, 60);
+  g.strokeStyle = "rgba(44,32,19,.55)"; g.lineWidth = 1;
+  g.beginPath(); g.arc(588, 44, 15, 0, 7); g.stroke();
+  g.beginPath(); g.moveTo(588, 31); g.lineTo(591.5, 44); g.lineTo(588, 57); g.lineTo(584.5, 44); g.closePath();
+  g.fillStyle = "rgba(44,32,19,.6)"; g.fill();
+  g.font = "11px 'Hiragino Mincho ProN','YuMincho',serif"; g.textAlign = "center";
+  g.fillText("北", 588, 24);
+  g.textAlign = "right"; g.font = "10px sans-serif"; g.fillStyle = "rgba(238,224,190,.5)";
+  g.fillText("M ― 閉じる", 614, 350);
+  // current position: a small harbour light, gently breathing
+  const cp = MAP_POS[P.area];
+  if(cp && visited.has(P.area)){
+    const pulse = 0.5 + 0.5 * Math.sin(t * 2.3);
+    const glow = g.createRadialGradient(cp[0], cp[1] - 8, 1, cp[0], cp[1] - 8, 15 + pulse * 6);
+    glow.addColorStop(0, "rgba(255,205,100,.75)"); glow.addColorStop(1, "rgba(255,205,100,0)");
+    g.fillStyle = glow; g.beginPath(); g.arc(cp[0], cp[1] - 8, 15 + pulse * 6, 0, 7); g.fill();
+    g.fillStyle = "#ffe9b0"; g.beginPath(); g.arc(cp[0], cp[1] - 8, 2.7, 0, 7); g.fill();
+    g.strokeStyle = "rgba(120,70,10,.85)"; g.lineWidth = 1;
+    g.beginPath(); g.arc(cp[0], cp[1] - 8, 2.7, 0, 7); g.stroke();
+    g.font = "9.5px sans-serif"; g.textAlign = "center"; g.fillStyle = "rgba(60,38,10,.95)";
+    g.shadowColor = "rgba(238,220,175,.9)"; g.shadowBlur = 4;
+    g.fillText("現在地", cp[0], cp[1] - 30);
+    g.shadowBlur = 0;
+  }
+  g.textAlign = "left";
+}
+function openMap(){
+  if(mapOpen) return; mapOpen = true; $("mapScreen").hidden = false;
+  const tick = (ts)=>{ if(!mapOpen) return; drawMap(ts / 1000); mapRaf = requestAnimationFrame(tick); };
+  mapRaf = requestAnimationFrame(tick);
+}
+function closeMap(){ mapOpen = false; $("mapScreen").hidden = true; } // the pending map frame sees mapOpen=false and stops itself
+$("btnMap").addEventListener("click", ()=>{ if(mapOpen) closeMap(); else openMap(); play("uiTap"); });
+$("btnMapClose").addEventListener("click", ()=>{ closeMap(); play("uiTap"); });
+
 /* ---------- main loop: fixed step 60Hz, draw on rAF (spec 5.8) ---------- */
 let acc = 0, lastTs = 0;
 function loop(ts){
   if(!running) return;
+  if(mapOpen){ lastTs = ts; requestAnimationFrame(loop); return; } // the chart is open: the world holds its breath
   if(!lastTs) lastTs = ts;
   acc += Math.min(0.05, (ts-lastTs)/1000); lastTs = ts;
   while(acc >= DT){ step(); acc -= DT; }
@@ -1035,7 +1210,7 @@ $("btnErase").addEventListener("click", ()=>{ localStorage.removeItem(SAVE_KEY);
 function toggleSfx(){ sfxEnabled = !sfxEnabled; localStorage.setItem(SFX_KEY, sfxEnabled?"1":"0"); refreshTitle(); if(sfxEnabled){ audio(); play("click"); } }
 $("btnSfxTitle").addEventListener("click", toggleSfx);
 $("btnSfx").addEventListener("click", toggleSfx);
-$("btnTitle").addEventListener("click", ()=>{ running=false; saveWorld(); savePlayer(); $("gameScreen").hidden = true; $("titleScreen").hidden = false; refreshTitle(); play("back"); });
+$("btnTitle").addEventListener("click", ()=>{ closeMap(); running=false; saveWorld(); savePlayer(); $("gameScreen").hidden = true; $("titleScreen").hidden = false; refreshTitle(); play("back"); });
 // area-change resets per-visit flags
 const _enter = enterArea;
 enterArea = function(id, dir){ sparedThisArea=false; mercilessThisArea=false; resolvedThisArea=false; _enter(id, dir); };
