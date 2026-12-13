@@ -32,7 +32,13 @@
   /* ---------- title (landscape: logo left / menu column right, KINESIA scheme) ---------- */
   #titleScreen{ position:fixed; inset:0; z-index:10; display:flex; flex-direction:row; align-items:stretch;
     background:radial-gradient(ellipse at 50% 35%, #16223d 0%, var(--bg) 72%);
-    padding:calc(12px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left)); gap:26px; }
+    padding:calc(12px + env(safe-area-inset-top)) max(clamp(44px,6.5vw,110px), env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) max(clamp(44px,6.5vw,110px), env(safe-area-inset-left)); gap:26px; }
+  /* narrow landscape: keep generous side margins without letting the
+     scenario button label (the longest menu label) clip */
+  @media (max-width:720px){
+    #titleScreen{ padding-left:max(clamp(30px,6vw,44px), env(safe-area-inset-left)); padding-right:max(clamp(30px,6vw,44px), env(safe-area-inset-right)); gap:18px; }
+    .logo{ height:min(92dvh,38vw); }
+  }
   .col-logo{ flex:0 0 auto; display:flex; align-items:center; justify-content:center; }
   .logo{ display:block; height:min(92dvh,44vw); width:auto; max-width:46vw; border:3px solid #c0cadb; border-radius:18px;
     box-shadow:0 0 0 3px #0c0e13, 0 0 24px rgba(120,160,220,.25); }
@@ -116,7 +122,7 @@
   </div>
   <div class="col-ui">
     <p class="mission" id="missionText">霧の湊の境界を、<b>誰も殺さず</b>に切り拓け。9つの証を集め、霧底の錨泊地へ。</p>
-    <p class="ver" id="verLine">BORDER BLADE v0.3.0 ／ カートリッジ: 幕末・霧の湊（bakumatsu_port_v01）</p>
+    <p class="ver" id="verLine">BORDER BLADE v0.3.1 ／ カートリッジ: 幕末・霧の湊（bakumatsu_port_v01）</p>
     <div class="menu">
       <button class="btn" id="btnNew" type="button">はじめから</button>
       <button class="btn" id="btnContinue" type="button">つづきから</button>
@@ -1607,7 +1613,7 @@ const CART_BTN_EL = { bakumatsu_port_v01: ["cartBtnBaku", "cartMetaBaku"], ancie
 function paintCart(){
   $("btnCart").textContent = "シナリオ：" + CUR.title;
   $("missionText").innerHTML = CUR.mission;
-  $("verLine").textContent = "BORDER BLADE v0.3.0 ／ カートリッジ: " + CUR.title + "（" + CUR.id + "）";
+  $("verLine").textContent = "BORDER BLADE v0.3.1 ／ カートリッジ: " + CUR.title + "（" + CUR.id + "）";
   for(const id of Object.keys(CARTS)){
     const els = CART_BTN_EL[id]; if(!els) continue;
     const b = $(els[0]), mt = $(els[1]);
