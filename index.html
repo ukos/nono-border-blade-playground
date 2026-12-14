@@ -64,8 +64,22 @@
   .btn{ display:block; width:100%; height:48px; padding:0 16px; background:var(--panel); color:var(--ink); border:2px solid var(--line); border-radius:10px; font-size:16px; font-weight:700; text-align:left; white-space:nowrap; overflow:hidden; cursor:pointer; }
   .btn:active{ border-color:var(--gold); }
   .btn:disabled{ opacity:.38; cursor:default; }
-  /* はじめから 3-press erase warning state (v0.5.1) */
-  .btn.warn{ border-color:var(--red); color:#f3cdc2; font-size:13.5px; }
+  /* はじめから save-wipe confirmation dialog (title-screen standard v1.1;
+     v0.5.4): an in-game modal shown 3 times in sequence. It replaces the
+     v0.5.1 in-button warning text — the standard no longer allows the
+     in-screen text scheme. */
+  #wipeDialog{ position:fixed; inset:0; z-index:40; background:rgba(4,6,12,.74);
+    display:flex; align-items:center; justify-content:center; padding:20px; }
+  .wipePanel{ background:var(--panel); border:2px solid var(--line); border-radius:12px;
+    padding:22px; width:min(480px,92vw); box-shadow:0 12px 40px rgba(0,0,0,.55); }
+  #wipeMsg{ margin:0 0 8px; font-size:15.5px; line-height:1.8; color:var(--ink); }
+  #wipeStep{ margin:0 0 16px; font-size:12.5px; color:var(--sub); letter-spacing:1px; }
+  .wipeBtns{ display:flex; gap:12px; }
+  .dbtn{ flex:1 1 0; height:48px; padding:0 10px; background:#0d1322; color:var(--ink);
+    border:2px solid var(--line); border-radius:10px; font-size:15px; font-weight:700;
+    text-align:center; white-space:nowrap; overflow:hidden; cursor:pointer; font-family:inherit; }
+  .dbtn:active{ border-color:var(--gold); }
+  .dbtn.danger{ border-color:var(--red); color:#f3cdc2; }
   .items{ font-size:12px; color:var(--sub); }
   /* scenario (cartridge) select: KNOT TOWN scheme — the panel stays shut
      (only the シナリオ button shows) and opens directly under the button. */
@@ -187,6 +201,18 @@
   <button class="sbtn" id="btnMapClose" type="button" aria-label="地図を閉じる">×</button>
 </div>
 
+<!-- ============ SAVE-WIPE CONFIRMATION DIALOG (standard v1.1) ============ -->
+<div id="wipeDialog" hidden>
+  <div class="wipePanel">
+    <p id="wipeMsg"></p>
+    <p id="wipeStep"></p>
+    <div class="wipeBtns">
+      <button class="dbtn danger" id="wipeGo" type="button">消去へ進む</button>
+      <button class="dbtn" id="wipeCancel" type="button">やめる</button>
+    </div>
+  </div>
+</div>
+
 <script>
 /* NONO GAMES 標準の効果音モジュール（nono-sfx v1, 2026-12-07）
    - 録音素材: Kenney の CC0 パック（Impact Sounds / RPG Audio / Interface Sounds）を MP3 にしたもの。
@@ -275,7 +301,7 @@ const SOCIAL_CORE_SHA256 = "2df2e43035968854d280a003572668c7a5764ee7446f0a046a5c
 <script>
 function __bbGame(Core, Habit, Squad){
 "use strict";
-/* ================= BORDER BLADE v0.5.3 ================= */
+/* ================= BORDER BLADE v0.5.4 ================= */
 const { createInitialWorld, stepSocialWorld, renderDiffLine } = Core; // 共通コアは正本をそのまま使用（アダプタで包まない）
 const clamp = Core.clamp;
 /* 幕末カートリッジのコアデータ: ④ KNOT TOWN と共有する正本データ
@@ -1809,7 +1835,7 @@ function refreshTitle(){
   $("btnContinue").disabled = !has;
   $("btnSfx").textContent = sfxEnabled ? "♪" : "―";
   $("btnSfxTitle").textContent = sfxEnabled ? "♪" : "―";
-  resetNewPress();
+  closeWipeDialog();
 }
 function startGame(fresh){
   audio();
@@ -1831,36 +1857,50 @@ let bgmArmed = false;
 $("titleScreen").addEventListener("click", e=>{
   if(sfxEnabled && !bgmArmed){ bgmArmed = true; e.__bgmArm = true; audio(); bgmStart(); }
 }, true);
-/* 「記録を消す」ボタンは廃止（v0.5.1）。代わりに、選択中のカートリッジに
-   セーブがある場合のみ「はじめから」は3回押下で初めて開始となり、3回目で
-   旧記録（世界のセーブとプレイヤー記録）を消して新規開始する。1・2回目は
-   ボタン内に残り回数の注意を表示する。カウントは3秒の無操作、または
-   シナリオ切り替え・タイトル表示の更新（refreshTitle）でリセットされる。
-   セーブが無い場合は従来どおり1回の押下で開始する。 */
-let newPressCount = 0, newPressTimer = 0;
+/* 「記録を消す」ボタンは置かない（v0.5.1）。「はじめから」は、選択中の
+   カートリッジにセーブがある場合、ゲーム内モーダルダイアログで確認を
+   3回行ってから旧記録（世界のセーブとプレイヤー記録）を消去して新規
+   開始する（タイトル画面・メニュー標準 v1.1 のダイアログ方式。v0.5.4 で
+   v0.5.1 のボタン内テキスト方式から移行。ブラウザ標準の confirm() は
+   使わない）。途中で「やめる」を選んだら消去も開始もせずタイトル画面に
+   戻る。シナリオ切り替え・タイトル表示の更新（refreshTitle）でも確認は
+   閉じてやり直しになる。セーブが無い場合は確認なしで1回の押下で開始
+   する。BGM 開始ゲートが最初のタップを音楽開始に使うため、ダイアログが
+   出るのはその後の押下からである（従来の扱いと同じ）。 */
+const WIPE_STEPS = [
+  { msg: "セーブデータがあります。「はじめから」を選ぶと、今の記録はすべて消えてしまいます。記録を消して、はじめから始めますか？", go: "消去へ進む" },
+  { msg: "消した記録は、元に戻すことができません。本当に記録を消去しますか？", go: "消去へ進む" },
+  { msg: "最終確認です。記録を消去して、はじめから始めます。", go: "消去してはじめる" },
+];
+let wipeStep = 0;
 function hasCartSave(){ return !!loadPlayer() || !!localStorage.getItem(SAVE_KEY); }
-function resetNewPress(){
-  newPressCount = 0;
-  if(newPressTimer){ clearTimeout(newPressTimer); newPressTimer = 0; }
-  const b = $("btnNew"); b.textContent = "はじめから"; b.classList.remove("warn");
+function showWipeDialog(){
+  const s = WIPE_STEPS[wipeStep];
+  $("wipeMsg").textContent = s.msg;
+  $("wipeStep").textContent = "確認 " + (wipeStep + 1) + " / 3";
+  $("wipeGo").textContent = s.go;
+  $("wipeDialog").hidden = false;
 }
+function closeWipeDialog(){ wipeStep = 0; $("wipeDialog").hidden = true; }
 $("btnNew").addEventListener("click", e=>{
   if(e.__bgmArm) return;
   if(!hasCartSave()){ startGame(true); return; }
-  newPressCount++;
-  if(newPressTimer) clearTimeout(newPressTimer);
-  if(newPressCount >= 3){
+  wipeStep = 0;
+  showWipeDialog();
+  play("back");
+});
+$("wipeGo").addEventListener("click", ()=>{
+  wipeStep++;
+  if(wipeStep >= WIPE_STEPS.length){
+    closeWipeDialog();
     localStorage.removeItem(SAVE_KEY); localStorage.removeItem(PLAYER_KEY);
-    resetNewPress();
     startGame(true);
     return;
   }
-  newPressTimer = setTimeout(resetNewPress, 3000);
-  const b = $("btnNew");
-  b.textContent = "はじめから（あと" + (3 - newPressCount) + "回で記録消去）";
-  b.classList.add("warn");
+  showWipeDialog();
   play("back");
 });
+$("wipeCancel").addEventListener("click", ()=>{ closeWipeDialog(); play("back"); });
 $("btnContinue").addEventListener("click", e=>{ if(!e.__bgmArm) startGame(false); });
 function toggleSfx(){ sfxEnabled = !sfxEnabled; localStorage.setItem(SFX_KEY, sfxEnabled?"1":"0"); refreshTitle(); if(sfxEnabled){ bgmArmed = true; audio(); bgmStart(); play("click"); } else { bgmStop(); } }
 $("btnSfx").addEventListener("click", toggleSfx);
