@@ -141,6 +141,7 @@
   #btnMode  { right:calc(104px + env(safe-area-inset-right)); bottom:calc(110px + env(safe-area-inset-bottom)); }
   #btnAct   { right:calc(60px + env(safe-area-inset-right));  bottom:calc(192px + env(safe-area-inset-bottom)); }
   #btnAssist{ right:calc(148px + env(safe-area-inset-right)); bottom:calc(192px + env(safe-area-inset-bottom)); }
+  #btnRumor { right:calc(236px + env(safe-area-inset-right)); bottom:calc(192px + env(safe-area-inset-bottom)); }
 </style>
 </head>
 <body>
@@ -194,6 +195,7 @@
     <button class="tbtn" id="btnMode" type="button">峰/真</button>
     <button class="tbtn" id="btnAct" type="button">調べる</button>
     <button class="tbtn" id="btnAssist" type="button">助太刀</button>
+    <button class="tbtn" id="btnRumor" type="button">噂</button>
   </div>
 </div>
 <div id="mapScreen" hidden>
@@ -301,7 +303,7 @@ const SOCIAL_CORE_SHA256 = "2df2e43035968854d280a003572668c7a5764ee7446f0a046a5c
 <script>
 function __bbGame(Core, Habit, Squad){
 "use strict";
-/* ================= BORDER BLADE v0.5.4 ================= */
+/* ================= BORDER BLADE v0.6.0 ================= */
 const { createInitialWorld, stepSocialWorld, renderDiffLine } = Core; // 共通コアは正本をそのまま使用（アダプタで包まない）
 const clamp = Core.clamp;
 /* 幕末カートリッジのコアデータ: ④ KNOT TOWN と共有する正本データ
@@ -682,7 +684,7 @@ function loadWorld(){
 function saveWorld(){ try{ localStorage.setItem(SAVE_KEY, JSON.stringify(world)); }catch(e){} }
 let world = loadWorld();
 let P = null;
-function newPlayer(){ return { area:CUR.startArea, items:[], hp:6, maxHp:6, mode:"mine", clearedDeep:false, assistUsed:{}, sparedAreas:{}, visited:[] }; }
+function newPlayer(){ return { area:CUR.startArea, items:[], hp:6, maxHp:6, mode:"mine", clearedDeep:false, assistUsed:{}, sparedAreas:{}, visited:[], unstable:{}, flipRooms:[] }; }
 function loadPlayer(){ try{ const raw = localStorage.getItem(PLAYER_KEY); if(raw){ const p = JSON.parse(raw); if(p && p.area) return Object.assign(newPlayer(), p); } }catch(e){} return null; }
 function savePlayer(){ try{ localStorage.setItem(PLAYER_KEY, JSON.stringify(P)); }catch(e){} }
 function hasItem(id){ return P.items.includes(id); }
@@ -779,6 +781,42 @@ const AREAS_SG = {
 function areaFaction(a){ if(a.roomId){ const r = world.rooms.find(r=>r.id===a.roomId); return r ? r.ownerFactionId : "shinsengai"; } return a.faction; }
 function areaRival(a){ if(a.roomId){ const r = world.rooms.find(r=>r.id===a.roomId); return r ? r.rivalFactionId : null; } return null; }
 
+/* ---------- 情勢の見える化と好機（v0.6.0、すべてラッパー側の仕組み） ----------
+   政変（COUP）や幹部の寝返り（BETRAYAL の defect）が起きた勢力は、世界の
+   ティックで UNSTABLE_TICKS の間「不安定」になる。その間、その勢力の
+   人物との決闘は少し易しくなり（体力 -1・攻撃の間隔の延長）、長への
+   無血譲渡に必要な敬意は GIFT_RESPECT(0.75) から UNSTABLE_GIFT_RESPECT
+   (0.60) に緩む。世界はプレイヤーの行動（emitCore）でのみ進むため、
+   何もせず待ち続けて有利になることはない。不安定の残り期間はプレイヤー
+   記録（P.unstable: 勢力ID -> 終了ティック）に持つ。 */
+const UNSTABLE_TICKS = 9;
+const GIFT_RESPECT = 0.75;
+const UNSTABLE_GIFT_RESPECT = 0.60;
+function factionUnstable(fid){
+  return !!fid && !!P && !!world.factions[fid] && (((P.unstable || {})[fid]) || 0) > world.tick;
+}
+function factionStage(fid){
+  const f = world.factions[fid]; if(!f) return "";
+  if(f.status === "fallen") return "力を失っている";
+  if(factionUnstable(fid)) return "不安定";
+  if((f.dormantUntil ?? 0) > world.tick) return "力を失っている";
+  if(f.power >= 1.10) return "強い";
+  if(f.power <= 1.03) return "弱っている";
+  return "普通";
+}
+/* 不安定な勢力の長は、敬意が緩和後の閾値に達していれば譲渡に応じる。
+   コア側の giftedItem フラグを立てるだけ（コア本体は無変更）で、
+   既存の譲渡フロー（doInteract / 助太刀後の案内）がそのまま使える。 */
+function unstableGiftCheck(fid){
+  const f = world.factions[fid]; if(!f) return false;
+  const boss = world.actors[f.bossId];
+  if(!boss || boss.giftedItem || hasItem(boss.itemId)) return false;
+  if(factionUnstable(fid) && boss.respect >= UNSTABLE_GIFT_RESPECT){
+    boss.giftedItem = true; saveWorld(); return true;
+  }
+  return false;
+}
+
 /* deterministic platforms per area */
 function hashStr(s){ let h=2166136261; for(let i=0;i<s.length;i++){ h^=s.charCodeAt(i); h=Math.imul(h,16777619); } return (h>>>0); }
 function platformsFor(areaId){
@@ -798,6 +836,7 @@ function loadSprite(id, file){ const img = new Image(); img.src = SPR_DATA[file]
 function loadCartSprites(){
   for(const k in SPR) delete SPR[k];
   loadSprite("ronin", CUR.heroFile);
+  loadSprite("guardian", CUR.guardian.sprite + ".png");
   for(const id of CUR.actorIds) loadSprite(id, id + ".png");
   for(const f of CUR.factionIds) loadSprite("grunt_" + f, "grunt_" + f + ".png");
 }
@@ -838,7 +877,7 @@ function provLayersFor(areaId){
   if(PROV[areaId]) return PROV[areaId];
   if(typeof document.createElement !== "function") return null;
   const fid = areaFaction(AREAS[areaId]);
-  const col = world.factions[fid].color;
+  const col = (world.factions[fid] || { color:"#5a6a86" }).color; // factionless areas (最深部) take a neutral tint
   const seed = hashStr(areaId);
   const mk = fn=>{ const c = document.createElement("canvas"); c.width = 960; c.height = 360; fn(c.getContext("2d")); return c; };
   const far = mk(g=>{
@@ -988,7 +1027,7 @@ const ANIM_SG = {
 };
 function cycAnim(seq, t, ph, fps){ return seq[Math.floor(t*fps + ph) % seq.length]; }
 function enemyFrame(e){
-  const A = ANIM[e.sprite] || { idle:[0,1] };
+  const A = ANIM[e.guardian ? CUR.guardian.sprite : e.sprite] || { idle:[0,1] };
   const t = areaTime;
   if(timeNow - e.hurtT < 0.30 && A.hurt != null) return A.hurt;
   if(timeNow - e.atkT < 0.32 && A.attack){
@@ -1033,13 +1072,14 @@ function namesFor(factionId, roomId){
     factionA:f.name, factionB:(room && room.rivalFactionId && world.factions[room.rivalFactionId]) ? world.factions[room.rivalFactionId].name : "" };
 }
 let toastTimer = 0;
-function setLog(t){
+function setLog(t, ms){
   // Event notices are transient toasts (auto-hide); there is no persistent log line.
   const el = document.getElementById("toast");
   el.textContent = t; el.classList.add("show");
-  clearTimeout(toastTimer); toastTimer = setTimeout(()=>el.classList.remove("show"), 2800);
+  clearTimeout(toastTimer); toastTimer = setTimeout(()=>el.classList.remove("show"), ms || 2800);
 }
 function pushCoreLog(log, factionId, roomId){
+  let unstableToast = null;
   for(const ev of log){
     const names = namesFor(ev.factionId||factionId, roomId);
     if(ev.kind==="PEACE_GIFT"){ const f = world.factions[ev.factionId]; names.item = ITEM_NAMES[world.actors[f.bossId].itemId]||""; }
@@ -1070,10 +1110,24 @@ function pushCoreLog(log, factionId, roomId){
       names.oldAlly = (world.factions[ev.rivalFactionId]||{}).name || "";
       names.newAlly = (world.factions[ev.ownerFactionId]||{}).name || "";
     }
+    // 好機の発生（v0.6.0）: 政変・寝返りで勢力が不安定になる。管轄の
+    // 入れ替わりは地図の情勢欄のために記録する。
+    if(P && ev.kind==="COUP" && ev.factionId && world.factions[ev.factionId]){
+      (P.unstable ||= {})[ev.factionId] = world.tick + UNSTABLE_TICKS; savePlayer();
+      unstableToast = `${world.factions[ev.factionId].name}は長が替わり、情勢が不安定になった。今が好機だ。`;
+    }
+    if(P && ev.kind==="BETRAYAL" && ev.form==="defect" && ev.factionId && world.factions[ev.factionId]){
+      (P.unstable ||= {})[ev.factionId] = world.tick + UNSTABLE_TICKS; savePlayer();
+      unstableToast = `${world.factions[ev.factionId].name}は幹部を失い、情勢が不安定になった。今が好機だ。`;
+    }
+    if(P && ev.kind==="FLIP" && ev.roomId){
+      P.flipRooms = [ev.roomId, ...((P.flipRooms || []).filter(r=>r!==ev.roomId))].slice(0, 3); savePlayer();
+    }
     const line = renderDiffLine(world.templates, ev, names);
     if(line) setLog(line);
     if(ev.kind==="FLIP") setLog(`${ev.place||"境界"}の管轄が入れ替わった。`);
   }
+  if(unstableToast) setLog(unstableToast);
 }
 function emitCore(ev){
   const log = stepSocialWorld(world, [ev]);
@@ -1113,13 +1167,23 @@ function enterArea(areaId, fromDir){
     const ef = Object.keys(world.factions).find(k=>{ const x=world.factions[k]; return x.bossId===nid || x.lieutenantIds.includes(nid); });
     const e = mkEnemy(nid, ef, 430 + npcIds.indexOf(nid)*70, isBoss ? "boss" : "lieutenant");
     e.npc = true; e.hostile = false;
+    // 好機（v0.6.0）: 不安定な勢力の人物は決闘で少し弱る
+    if(factionUnstable(ef)){ e.hp = Math.max(2, e.hp - 1); e.atkGap = 1.25; }
     enemies.push(e);
+  }
+  // 最深部の守り手（v0.6.0）: 到達だけではクリアにならず、峰打ちで
+  // 守り手を制したときに初めて clearedDeep が立つ。
+  if(a.deep && !P.clearedDeep){
+    const g = mkEnemy("guardian", null, 430, "guardian");
+    g.npc = true; g.hostile = false; g.guardian = true;
+    enemies.push(g);
+    setLog(CUR.guardian.intro);
   }
   if(a.bossRoom && f.stance==="HIDE") setLog(`${world.actors[f.bossId].name}は奥へ籠城し、木戸が固く閉ざされている（決闘不可・まず助太刀で心を掴め）。`);
   updateHUD();
 }
 function mkEnemy(sprite, factionId, x, rank){
-  return { id: sprite+"_"+Math.floor(Math.random()*1e6), sprite, factionId, rank, x, y:GROUND, hp: rank==="boss"?6:rank==="lieutenant"?4:2,
+  return { id: sprite+"_"+Math.floor(Math.random()*1e6), sprite, factionId, rank, x, y:GROUND, hp: rank==="boss"?6:rank==="lieutenant"?4:rank==="guardian"?9:2, atkGap: rank==="guardian"?0.75:0.9,
     morale: 0.75 + Math.random()*0.15, state:"SURROUND", canReachExit:true, knockedOut:false, npc:false, hostile:true,
     targetX:x, witnessedMerciless:false, atkCd:0, preempt:0, vuln:0, hitFlash:0, face:-1,
     atkT:-9, hurtT:-9, dodgeT:-9, atkN:0, moving:false, phase:Math.random()*6.283 };
@@ -1132,6 +1196,19 @@ function onEnemyDown(e){
   applyMoraleWitness(e.x);
   if(P.mode==="shin"){ mercilessThisArea = true; for(const u of enemies) u.witnessedMerciless = true; }
   else sparedThisArea = true;
+  if(e.guardian){
+    tracker.carryOverForRematch();
+    if(P.mode==="mine"){
+      e.knockedOut = true;
+      P.clearedDeep = true; savePlayer();
+      setLog(CUR.deepMsg); play("confirm");
+    } else {
+      // 真剣で倒してもクリアにはならない。守り手は立て直し、再戦できる。
+      e.knockedOut = false; e.hp = 9; e.hostile = false;
+      setLog(`${CUR.guardian.name}は血に倒れたが、霧が巻いて傷を塞いだ――真剣ではこの扉は開かない。峰打ちで制してこそ、守り手は道を譲る。`);
+    }
+    return;
+  }
   if(e.npc){
     const actor = world.actors[e.sprite];
     acquireItem(actor.itemId, e.rank==="boss" ? "制圧（峰打ち勝利）" : "制圧（峰打ち勝利）");
@@ -1159,7 +1236,7 @@ function checkAreaResolved(){
 }
 
 /* ---------- input: keyboard + left stick / right buttons (KINESIA scheme) ---------- */
-addEventListener("keydown", e=>{ if(["ArrowLeft","ArrowRight","ArrowUp","ArrowDown","Space"].includes(e.code)) e.preventDefault(); keys.add(e.code); if(e.code==="KeyT"){ P.mode = P.mode==="mine"?"shin":"mine"; savePlayer(); setLog(P.mode==="mine"?"峰打ちに切り替えた（殺さない）。":"真剣に切り替えた（通報されれば報復を招く）。"); } if(e.code==="KeyE") doInteract(); if(e.code==="KeyM" && !$("gameScreen").hidden){ mapOpen ? closeMap() : openMap(); } });
+addEventListener("keydown", e=>{ if(["ArrowLeft","ArrowRight","ArrowUp","ArrowDown","Space"].includes(e.code)) e.preventDefault(); keys.add(e.code); if(e.code==="KeyT"){ P.mode = P.mode==="mine"?"shin":"mine"; savePlayer(); setLog(P.mode==="mine"?"峰打ちに切り替えた（殺さない）。":"真剣に切り替えた（通報されれば報復を招く）。"); } if(e.code==="KeyE") doInteract(); if(e.code==="KeyR" && P && !$("gameScreen").hidden && !mapOpen) doRumor(); if(e.code==="KeyM" && !$("gameScreen").hidden){ mapOpen ? closeMap() : openMap(); } });
 addEventListener("keyup", e=>keys.delete(e.code));
 let wantJump=false, wantDash=false, wantSlash=false, wantUp=false;
 /* virtual stick (left): horizontal = move, down = crouch/door, up flick = jump / up-door */
@@ -1317,11 +1394,11 @@ function stepEnemies(){
     e.atkCd -= DT;
     const dist = Math.abs(e.x-player.x);
     if(dist<30 && Math.abs(e.y-player.y)<34 && e.atkCd<=0 && player.invuln<=0){
-      const cap = e.rank==="boss"?0.72:e.rank==="lieutenant"?0.50:0.25;
+      const cap = (e.rank==="boss"||e.rank==="guardian")?0.72:e.rank==="lieutenant"?0.50:0.25;
       const pre = tracker.readAdaptation("dash_rate", cap);
       if(Math.abs(player.vx)>200 && pre>0.05 && e.preempt<2){ e.preempt++; e.x -= player.face*26; e.atkCd = 0.5; e.dodgeT = timeNow; setLog("読まれた！ 敵が先読みで間合いを外した。"); continue; }
       if(e.preempt>=2){ tracker.readAdaptation("dash_rate", cap, true); e.vuln = 0.5; e.preempt = 0; e.atkCd = 0.6; continue; }
-      P.hp -= 1; player.invuln = 0.8; e.atkCd = 0.9; e.atkT = timeNow; e.atkN++; play("hitWood");
+      P.hp -= 1; player.invuln = 0.8; e.atkCd = e.atkGap || 0.9; e.atkT = timeNow; e.atkN++; play("hitWood");
       tracker.observe("retreat_bias", (keys.has("ArrowLeft")||keys.has("KeyA")) === (player.face>0) ? 0.8 : 0.2);
       if(P.hp<=0){ P.hp = P.maxHp; tracker.carryOverForRematch(); enterArea(P.area); setLog("峰打ちで仕切り直しになった（誰も死なない）。"); }
       savePlayer();
@@ -1363,7 +1440,7 @@ function handleExits(){
   if(a.hooks && hasItem(CUR.hookItem) && !player.onGround && player.vy>0){
     for(const hx of [180, 460]) if(Math.abs(player.x-hx)<22){ player.vy = -300; play("drop",{vol:0.5}); }
   }
-  if(a.deep && !P.clearedDeep){ P.clearedDeep = true; savePlayer(); setLog(CUR.deepMsg); play("confirm"); }
+  // 最深部のクリアは到達ではなく守り手の峰打ち制圧で立つ（v0.6.0、onEnemyDown）。
 }
 
 /* ---------- interact: talk / gift / duel / assist ---------- */
@@ -1371,13 +1448,27 @@ function nearestNpc(){ let best=null, bd=1e9; for(const e of enemies){ if(e.npc)
 function doInteract(){
   audioResume();
   const e = nearestNpc(); if(!e){ setLog("近くに人はいない。"); return; }
+  if(e.guardian){
+    if(!e.hostile){ e.hostile = true; setLog(`${CUR.guardian.name}（${CUR.guardian.title}）との決闘が始まった。峰打ちで制せ――真剣では、扉は開かない。`); play("scratch"); }
+    return;
+  }
   const actor = world.actors[e.sprite];
   const f = world.factions[e.factionId];
+  if(e.rank==="boss") unstableGiftCheck(e.factionId);
   if(actor.giftedItem && !hasItem(actor.itemId)){ acquireItem(actor.itemId, "譲渡（敬意による無血譲渡）"); return; }
-  if(f.stance==="HIDE" && e.rank==="boss"){ setLog(`${actor.name}は籠城中だ。助太刀で敬意（respect >= 0.75）を得れば、無血で譲り受ける道が開く。`); return; }
+  if(f.stance==="HIDE" && e.rank==="boss"){ const need = factionUnstable(e.factionId) ? UNSTABLE_GIFT_RESPECT : GIFT_RESPECT; setLog(`${actor.name}は籠城中だ。助太刀で敬意（respect >= ${need}）を得れば、無血で譲り受ける道が開く。`); return; }
   if(!e.hostile){ e.hostile = true; setLog(`${actor.name}との決闘が始まった。峰打ちで制せ――殺してはならない。`); play("scratch"); return; }
 }
 bindBtn("btnAct", ()=>doInteract());
+function doRumor(){
+  audioResume();
+  const a = AREAS[P.area];
+  if(!a || !a.roomId){ setLog("噂は境界エリアで聞ける。"); return; }
+  const parts = CUR.factionIds.map(fid=>`${world.factions[fid].name}は${factionStage(fid)}`);
+  setLog(`噂に聞く今の情勢――${parts.join("。")}。`, 5600);
+  play("uiTap");
+}
+bindBtn("btnRumor", ()=>doRumor());
 bindBtn("btnAssist", ()=>{
   audioResume();
   const a = AREAS[P.area];
@@ -1388,6 +1479,7 @@ bindBtn("btnAssist", ()=>{
   // assisting the weaker side: if rival is weaker in control terms, assist rival; else owner
   const target = fid;
   emitCore({ type:"ALLY_ASSISTED", factionId: target });
+  unstableGiftCheck(target);
   const f = world.factions[target]; const boss = world.actors[f.bossId];
   if(boss.giftedItem && !hasItem(boss.itemId)) setLog(`${boss.name}が感服した。居城で話せば「${ITEM_NAMES[boss.itemId]}」を譲り受けられる。`);
   savePlayer(); play("confirm");
@@ -1429,6 +1521,7 @@ function updateTouchButtons(){
     return !!(actor && actor.giftedItem && !hasItem(actor.itemId));
   });
   $("btnAct").style.display = canAct ? "" : "none";
+  $("btnRumor").style.display = a.roomId ? "" : "none";
 }
 /* ---------- pattern textures (canvas-generated; no new image assets) ---------- */
 let TEX = null;
@@ -1508,13 +1601,15 @@ function render(){
   for(const wv of waves){ ctx.fillStyle = wv.cold ? "rgba(150,220,255,.9)" : "rgba(200,235,255,.9)"; ctx.fillRect(wv.x-8, wv.y-2, 16, 4); }
   // enemies & NPCs
   for(const e of enemies){
-    if(e.knockedOut){ ctx.save(); ctx.globalAlpha = 0.75; drawSprite(e.sprite, 0, e.x, e.y, false); ctx.restore(); continue; }
+    if(e.guardian) ctx.filter = `hue-rotate(${CUR.guardian.hue}deg) saturate(1.25) brightness(.94)`;
+    if(e.knockedOut){ ctx.save(); ctx.globalAlpha = 0.75; drawSprite(e.sprite, 0, e.x, e.y, false); ctx.restore(); if(e.guardian) ctx.filter = "none"; continue; }
     // breathing (slow, ~1px) for everyone, friend or foe; a livelier
     // bounce while moving, so translation reads as steps, not gliding.
     const bob = e.moving ? Math.abs(Math.sin(areaTime*9 + e.phase*3))*2 : Math.sin(areaTime*1.7 + e.phase*3)*1.2;
     drawSprite(e.sprite, enemyFrame(e), e.x, e.y+bob, e.face<0);
+    if(e.guardian) ctx.filter = "none";
     if(e.hitFlash>0){ ctx.fillStyle="rgba(255,80,60,.35)"; ctx.fillRect(e.x-16, e.y-34, 32, 34); }
-    if(e.npc){ ctx.fillStyle="#ece6d6"; ctx.font="10px sans-serif"; ctx.textAlign="center"; ctx.fillText(world.actors[e.sprite].name, e.x, e.y-40); ctx.textAlign="left"; }
+    if(e.npc){ ctx.fillStyle="#ece6d6"; ctx.font="10px sans-serif"; ctx.textAlign="center"; ctx.fillText(e.guardian ? CUR.guardian.name : world.actors[e.sprite].name, e.x, e.y-40); ctx.textAlign="left"; }
     else if(e.state==="WAVER"||e.state==="FLEE_HIDE"||e.state==="REPORT"){ ctx.fillStyle="#ffd98a"; ctx.font="10px sans-serif"; ctx.fillText(e.state==="REPORT"?"通報！":e.state==="FLEE_HIDE"?"退避":"動揺", e.x-12, e.y-40); }
     // morale bar
     ctx.fillStyle="#400"; ctx.fillRect(e.x-12, e.y-38, 24, 3); ctx.fillStyle="#8c3"; ctx.fillRect(e.x-12, e.y-38, 24*e.morale, 3);
@@ -1582,11 +1677,12 @@ let POSE_BOOST = {
 };
 function drawSprite(id, frame, cx, footY, flip, isPlayer){
   const img = SPR[id]; if(!img || !img.complete || !img.naturalWidth) { ctx.fillStyle="#eee"; ctx.fillRect(cx-7, footY-28, 14, 28); return; }
-  const fw = frameOf(id);
+  const baseId = id==="guardian" ? CUR.guardian.sprite : id;
+  const fw = frameOf(baseId);
   const cols = Math.floor(img.naturalWidth/fw);
   const sx = (frame%cols)*fw, sy = Math.floor(frame/cols)*fw;
-  const boost = (!isPlayer && POSE_BOOST[id] && POSE_BOOST[id][frame]) || 1;
-  const scale = (CHAR_SCALE[id] || 1.6) * boost;
+  const boost = (!isPlayer && POSE_BOOST[baseId] && POSE_BOOST[baseId][frame]) || 1;
+  const scale = (id==="guardian" ? 57.6/(STATURE[baseId] || 30) : (CHAR_SCALE[id] || 1.6)) * boost;
   const dw = fw*scale, dh = fw*scale;
   ctx.save(); ctx.translate(Math.round(cx), Math.round(footY));
   if(flip) ctx.scale(-1,1);
@@ -1777,6 +1873,33 @@ function drawMap(t){
   const vg = g.createRadialGradient(320, 180, 190, 320, 180, 440);
   vg.addColorStop(0, "rgba(14,9,4,0)"); vg.addColorStop(1, "rgba(14,9,4,.62)");
   g.fillStyle = vg; g.fillRect(0, 0, W, H);
+  // 情勢欄（v0.6.0）: 勢力の勢いと境界の管轄・最近の入れ替わりを、
+  // 古図の下余白に書き込む。情勢は共通コアの状態からの読み取りのみ。
+  {
+    g.fillStyle = "rgba(24,16,9,.88)"; g.fillRect(12, 302, 616, 50);
+    g.strokeStyle = "rgba(232,217,176,.55)"; g.lineWidth = 1; g.strokeRect(12.5, 302.5, 615, 49);
+    g.textAlign = "left"; g.shadowBlur = 0;
+    g.font = "11px 'Hiragino Mincho ProN','YuMincho',serif"; g.fillStyle = "#e8d9b0";
+    g.fillText("情勢", 20, 319);
+    let fx = 58;
+    for(const fid of CUR.factionIds){
+      const f = world.factions[fid]; if(!f) continue;
+      g.fillStyle = f.color; g.fillRect(fx, 311, 7, 7);
+      g.fillStyle = "rgba(240,228,196,.95)"; g.font = "10.5px sans-serif";
+      const label = `${f.name}：${factionStage(fid)}`;
+      g.fillText(label, fx + 11, 319);
+      fx += g.measureText(label).width + 30;
+    }
+    const flips = new Set(P.flipRooms || []);
+    const roomParts = [];
+    for(const r of world.rooms){
+      const ra = Object.values(AREAS).find(x=>x.roomId===r.id);
+      const owner = (world.factions[r.ownerFactionId] || {}).name || "";
+      roomParts.push(`${ra ? ra.name : r.place}：${owner}${flips.has(r.id) ? "（替）" : ""}`);
+    }
+    g.font = "9.5px sans-serif"; g.fillStyle = "rgba(238,224,190,.82)";
+    g.fillText("境界 ― " + roomParts.join("　"), 20, 340);
+  }
   // chart title and compass
   g.textAlign = "left"; g.fillStyle = "rgba(44,32,19,.85)";
   g.font = "21px 'Hiragino Mincho ProN','YuMincho','Yu Mincho',serif";
@@ -1928,6 +2051,8 @@ const CARTS = {
     wallItem: "coil_spring", djumpItem: "coil_spring", jumpItem: null, hookItem: "hook_lantern",
     hiddenPlat: { area: "kf_lighthouse", item: "lens_prism" },
     extraNpc: { kf_lighthouse: ["enomoto_h"], cg_vault: ["ito_s"] },
+    guardian: { name:"碇守 久蔵", title:"霧底の錨守", sprite:"ito_s", hue:215,
+      intro:"錨の影から、錆びた大錨を担ぐ老守が立ちはだかる――碇守 久蔵、霧底の錨守。峰打ちで制さなければ、湊の底は開かない。" },
     deepArea: "deep_anchorage", deepKeys: ["pass_iron","key_floodgate","seal_cipher"],
     deepLockMsg: "霧底への扉は閉ざされている（鍵系の証 {n}/3）。",
     deepMsg: "霧底の錨泊地に辿り着いた――任務達成。湊の境界は、誰の血も流さずに切り拓かれた。",
@@ -1948,6 +2073,8 @@ const CARTS = {
     wallItem: "stone_wall_cleats", djumpItem: "silk_spring_boots", jumpItem: "silk_spring_boots", hookItem: "reed_grapple_line",
     hiddenPlat: { area: "mist_vault", item: "mist_lantern_lens" },
     extraNpc: {},
+    guardian: { name:"沈硯", title:"霧底の石倉守", sprite:"lin_shuo", hue:275,
+      intro:"積まれた石函の影から守倉人が姿を現す――沈硯、霧底の石倉守。峰打ちで制さなければ、石倉の底は開かない。" },
     deepArea: "mist_vault", deepKeys: ["iron_sluice_crank","mist_lantern_lens","sesame_seal_weight"],
     deepLockMsg: "石倉の奥扉は閉ざされている（鍵系の証 {n}/3）。",
     deepMsg: "霧底の石倉に辿り着いた――任務達成。霧河の境界は、誰の血も流さずに切り拓かれた。",
@@ -1968,6 +2095,8 @@ const CARTS = {
     wallItem: "mag_boot_capacitor", djumpItem: "updraft_spring_coil", jumpItem: "updraft_spring_coil", hookItem: "crane_winch_reel",
     hiddenPlat: { area: "abyss_regulator_vault", item: "fog_echo_lens" },
     extraNpc: {},
+    guardian: { name:"律見 律", title:"総調律盤の番人", sprite:"ot_noda_riku", hue:155,
+      intro:"調律盤の光の中に番人が立つ――律見 律、総調律盤の番人。峰打ちで制さなければ、調律盤は応えない。" },
     deepArea: "abyss_regulator_vault", deepKeys: ["tidal_master_key","fog_echo_lens","phase_breaker_core"],
     deepLockMsg: "総調律盤室への封門は閉ざされている（鍵系の証 {n}/3）。",
     deepMsg: "海底・総調律盤室に辿り着いた――任務達成。霧港の境界は、誰の血も流さずに切り拓かれた。",
@@ -1991,6 +2120,8 @@ const CARTS = {
     /* 最深部の扉は正本データ文書 v0.3 の指定どおり全9つの証で開く
        （先行カートリッジの3点とは異なる。エンジン側の判定は
        deepKeys の全点所持に一般化してある）。 */
+    guardian: { name:"磯翁", title:"錨入江の守り人", sprite:"suwa_kengo", hue:200,
+      intro:"巨大な錨の影から守り人が立つ――磯翁、錨入江の守り人。峰打ちで制さなければ、入江の底は開かない。" },
     deepArea: "sea_cave_anchor_bay", deepKeys: ["kido_tsukou_fuda","hayate_kaginawa","sayahibiki_tsuba","yusui_suimon_kagi","ashigakari_waraji","kakure_kuguri_kagi","shio_hanegutsu","kiri_suishou_kyou","tame_uchinuki_kan"],
     deepLockMsg: "錨入江への潮門は九連封印に閉ざされている（証 {n}/9）。",
     deepMsg: "海食岩窟の錨入江に辿り着いた――任務達成。霧潮の境界は、誰の血も流さずに切り拓かれた。",
